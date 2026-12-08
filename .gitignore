@@ -1,0 +1,36 @@
+# Zig build / cache artifacts (large, reproducible from build.zig.zon)
+/.zig-cache/
+/zig-out/
+/zig-out-*/
+/zig-pkg/
+/.deps/
+zig-cache/
+/.zig-global-cache/
+
+# Build outputs
+*.exe
+*.pdb
+*.dll
+*.lib
+*.obj
+*.o
+*.a
+*.ilk
+*.exp
+
+# Local verification / probe logs
+.*.log
+.m*_out.log
+.m*_err.log
+
+# Editor / OS noise
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+*.swp
+*~
+
+# Agent-local planning artifacts
+/.zcode/
+__pycache__/

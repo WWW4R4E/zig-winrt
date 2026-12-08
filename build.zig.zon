@@ -1,0 +1,20 @@
+.{
+    .name = .zig_winrt,
+    .version = "0.0.0",
+    // Changing this has security and trust implications — inherited verbatim
+    // from the parent repository; do not regenerate for the split.
+    .fingerprint = 0xfa1de2117fc9b281,
+    .minimum_zig_version = "0.17.0",
+    .dependencies = .{
+        .win32 = .{
+            .url = "git+https://github.com/marlersoft/zigwin32?ref=main#fb2645891520f3e99931db17a7eba04057e87e89",
+            .hash = "win32-42.0.39-preview-mX5pFc794wMcrMyFgsO1c4csBdowhpiqqwIyN_xjqI5z",
+        },
+    },
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+        "gen",
+    },
+}
