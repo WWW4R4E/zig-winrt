@@ -356,8 +356,13 @@ const SigReader = struct {
                     if (frag_out) |o| o.* = "cinterface(IInspectable)";
                 } else if (node) |n| {
                     if (n.iid.len != 0) {
-                        if (frag_out) |o|
-                            o.* = try std.fmt.allocPrint(s.allocator, "rc({s};{{{s}}})", .{ name, n.iid });
+                        // ABI: interface PIID args are bare {iid}; runtime classes use rc(name;{iid}).
+                        if (frag_out) |o| {
+                            o.* = if (std.mem.eql(u8, n.kind, "interface"))
+                                try std.fmt.allocPrint(s.allocator, "{{{s}}}", .{n.iid})
+                            else
+                                try std.fmt.allocPrint(s.allocator, "rc({s};{{{s}}})", .{ name, n.iid });
+                        }
                     }
                 }
                 if (label_out) |o| o.* = name;
@@ -621,6 +626,19 @@ pub fn generate(allocator: std.mem.Allocator, src: Source, out: *std.Io.Writer) 
         // IInspectable-based vtable for them would be wrong. Their signature
         // position stays ?*anyopaque, which callers already bridge that way.
         if (!std.mem.eql(u8, node.kind, "interface")) continue;
+        // Emit parent instantiations' IIDs/vtables; do not change this vtable's base layout.
+        for (node.interfaces) |parent_full| {
+            if (std.mem.indexOfScalar(u8, parent_full, '`') == null) continue;
+            const parent_node = resolver.find(parent_full) orelse continue;
+            if (parent_node.iid.len == 0) continue;
+            var joined: std.ArrayListUnmanaged(u8) = .empty;
+            for (inst.arg_frags, 0..) |frag, i| {
+                if (i != 0) try joined.append(allocator, ';');
+                try joined.appendSlice(allocator, frag);
+            }
+            const joined_s = try joined.toOwnedSlice(allocator);
+            try generics.add(parent_full, parent_node.iid, joined_s, inst.arg_zig, inst.arg_frags, inst.arg_labels);
+        }
         try w.print("pub const IID_{s} = piid.fromSignature(\"{s}\");\n", .{ inst.zig_name, inst.piid_sig });
         try w.print("pub const {s}_Vtbl = extern struct {{\n", .{inst.zig_name});
         try w.writeAll("    base: abi.IInspectable_Vtbl,\n");
@@ -837,6 +855,35 @@ test "GENERICINST emits a typed binding instead of an opaque pointer" {
     try std.testing.expect(std.mem.indexOf(u8, text,
         "Append: *const fn (self: *anyopaque, ?*anyopaque) callconv(.winapi) HRESULT,") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "pub const IVector_Inspectable = ComPtr(IVector_Inspectable_Vtbl);") != null);
+}
+
+test "GENERICINST with an interface argument encodes its PIID as bare {iid}" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const fixture =
+        \\{"version":"2.6.5.0","winmd_inputs":["Demo.winmd"],"type_refs":[],"types":[
+        \\{"full":"Demo.IVector`1","kind":"interface","assembly":"Demo","extends":"","iid":"913337e9-11a1-4345-a3a2-4e7f956e222d","activatable":false,"composable":false,"factory":"","interfaces":[],"methods_names":["Append"],"methods":[{"name":"Append","sig":"2001011300"}],"structFields":[],"properties":[]},
+        \\{"full":"Demo.IElement","kind":"interface","assembly":"Demo","extends":"","iid":"11112222-3333-4444-5555-666677778888","activatable":false,"composable":false,"factory":"","interfaces":[],"methods_names":[],"methods":[],"structFields":[],"properties":[]},
+        \\{"full":"Demo.IHost","kind":"interface","assembly":"Demo","extends":"","iid":"00112233-4455-6677-8899-aabbccddeeff","activatable":false,"composable":false,"factory":"","interfaces":[],"methods_names":["get_Items"],"methods":[{"name":"get_Items","sig":"2000151204011208"}],"structFields":[],"properties":[]}
+        \\]}
+        \\
+    ;
+    const parsed = try std.json.parseFromSliceLeaky(gir.Graph, a, fixture, .{ .ignore_unknown_fields = true, .allocate = .alloc_if_needed });
+    const index = try gir.byFull(a, parsed);
+    var out: std.Io.Writer.Allocating = .init(a);
+    defer out.deinit();
+    var whitelist = [_]Entry{.{ .kind = .type, .name = "Demo.IHost" }};
+    try generate(a, .{
+        .graph = parsed,
+        .index = &index,
+        .whitelist = &whitelist,
+        .version = "2.6.5.0",
+    }, &out.writer);
+    const text = out.written();
+    try std.testing.expect(std.mem.indexOf(u8, text,
+        "IID_IVector_Demo_IElement = piid.fromSignature(\"pinterface({913337e9-11a1-4345-a3a2-4e7f956e222d};{11112222-3333-4444-5555-666677778888})\");") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "rc(Demo.IElement") == null);
 }
 
 test "StructCollector falls back to full name on short-name conflicts" {
